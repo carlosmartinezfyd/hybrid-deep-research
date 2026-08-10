@@ -1,455 +1,382 @@
 ---
 name: hybrid-deep-research
 description: >-
-  Use for comprehensive multi-source research, deep analysis, fact checking,
-  comparisons, or structured research reports that need evidence from 5+ sources.
-  Evidence-first, budget-aware multi-round pipeline with claim-aware authority,
-  a frozen source registry, semantic review, and deterministic citation validation.
-version: 5.0.0
+  Use for comprehensive multi-source research, deep analysis, current comparisons,
+  fact checking, or structured reports that require evidence from multiple sources.
+  v6 uses deterministic budgets, source provenance, a claim ledger, adaptive stopping,
+  semantic verification, HTTP checks, and deterministic finalization.
+version: 6.0.0
 author: Ddibirov / reliability fork
 license: MIT
 metadata:
   hermes:
-    tags: [research, deep-research, multi-agent, evidence, citations, verification]
+    tags: [research, deep-research, evidence, provenance, citations, verification, multi-agent]
 ---
 
-# Hybrid Deep Research v5
+# Hybrid Deep Research v6
 
-A multi-round research procedure for AI agents. The pipeline separates evidence gathering, semantic judgment, and deterministic report validation.
+## Core rule
 
-## Operating principles
+**LLMs make semantic decisions. Runtime scripts enforce invariants.**
 
-1. **Evidence before prose.** Investigators gather evidence; only the Synthesist writes the report.
-2. **Same-model reviewers are not independent verification.** Critic and Verifier improve quality but do not constitute proof.
-3. **No source invention.** Final synthesis may cite only IDs from the frozen source registry.
-4. **Authority is claim-specific.** Choose the best source for the claim being made rather than using universal numeric weights.
-5. **Budgets are hard limits.** Research stops when the global budget is exhausted and reports remaining gaps.
-6. **Social is opt-in by relevance.** Do not query social platforms unless they can answer a defined research goal.
-7. **403 is restricted, not dead.** HTTP accessibility classifications must preserve this distinction.
-8. **Length follows evidence.** Never add prose merely to satisfy a minimum word count.
-9. **Confirmed means both semantic and deterministic checks passed.** Otherwise use `unverified_gaps`.
+Never simulate budgets, registry state, freeze state, digests, source counts, or final validation in prose when the corresponding v6 script is available.
 
 ## When to use
 
-Use this skill when one or more apply:
+Use this skill when the request needs substantial current research, normally 5+ sources or multiple independent evidence streams, especially for:
 
-- the user explicitly asks for deep research, investigation, or a research report;
-- the answer requires synthesis across at least five sources;
-- important sources are likely to disagree;
-- the question needs web + GitHub or web + social evidence;
-- a fact check has meaningful consequences and needs primary-source tracing;
-- a comparison needs current evidence rather than model memory.
+- deep research / investigations;
+- current software or product comparisons;
+- fact checking;
+- conflicting claims;
+- topics requiring primary-source tracing;
+- web + GitHub research;
+- web + social/community evidence.
 
-Do **not** use it for:
-
-- a single factual lookup;
-- live price/feed data that has a dedicated tool;
-- a simple known-answer question;
-- a request where two or three primary sources are sufficient.
+Do not use it for a single factual lookup, a simple known-answer question, or data served more accurately by a dedicated live tool.
 
 ## Execution mode
 
-Default to silent execution: request → final report. Do not expose internal Director, Critic, budget, or gap-check transcripts unless the user asks to see the methodology.
+Default to request → final report. Keep internal Director/Critic transcripts private unless the user explicitly asks for methodology or intermediate artifacts.
 
-Do not ask for brief approval unless the user explicitly requests a plan first. Make reasonable assumptions, record them in the brief, and proceed.
+Do not ask for plan approval by default. Record reasonable assumptions in the brief and proceed.
 
-## Research modes and budgets
+## Run directory
 
-Budget counters are global for the entire run.
-
-| Mode | Max rounds | Max subtopics | Query budget | Fetch/API budget | Investigator calls | Verifier retries | Critic |
-|---|---:|---:|---:|---:|---:|---:|---|
-| surface | 1 | 3 | 8 | 8 | 3 | 0 | no |
-| moderate | 2 | 4 | 16 | 16 | 8 | 1 | on-demand |
-| exhaustive | 3 | 5 | 30 | 30 | 15 | 2 | yes |
-| maximum | 4 | 5 | 40 | 40 | 20 | 3 | yes |
-
-Depth selection:
-
-- `surface`: explicit “quick research”, “quick scan”, “overview”.
-- `exhaustive`: explicit “deep dive”, “in-depth”, “thorough”.
-- `maximum`: only explicit “maximum coverage”, “four rounds”, or equivalent.
-- otherwise: `moderate`.
-
-Never exceed a budget to satisfy a stopping criterion. If a budget is exhausted, synthesize with explicit gaps.
-
-Track:
-
-```json
-{
-  "query_calls": 0,
-  "fetch_calls": 0,
-  "investigator_calls": 0,
-  "verification_retries": 0
-}
-```
-
-## Phase 1 — Research brief
-
-Transform the user request into:
-
-```text
-RESEARCH BRIEF
-Topic: ...
-Date context: ...
-Category: product | comparison | howto | factcheck | general
-Scope: 3–5 concrete dimensions
-Time-box: ...
-Depth: surface | moderate | exhaustive | maximum
-Source routes: web plus only relevant optional sources
-Claim classes: expected factual claim types
-Success criteria: ...
-Constraints: ...
-Budget: selected hard limits
-Assumptions: ...
-```
-
-### Category output formats
-
-- `product`: ranked options, comparison table, trade-offs, verdict.
-- `comparison`: side-by-side comparison, per-option analysis, best-for verdicts.
-- `howto`: prerequisites, steps, failure modes, troubleshooting.
-- `factcheck`: claim, supporting evidence, opposing evidence, verdict, caveats.
-- `general`: executive summary, findings, contradictions/uncertainties, conclusion, sources.
-
-### Source routing
-
-`web` is normally included.
-
-Add `github` only for code, repositories, releases, APIs, developer activity, implementation status, or software adoption signals.
-
-Add `reddit`, `hn`, `x`, or `youtube` only when at least one applies:
-
-- the user asks what people think or how users react;
-- community adoption/problems are part of the research question;
-- the topic is breaking and first-hand discussion may surface evidence before conventional reporting;
-- a demonstration/tutorial/review materially helps answer the question.
-
-Do not include social sources merely to increase source diversity.
-
-## Phase 2 — Director decomposition
-
-Create 3–5 non-overlapping subtopics within the selected mode limit. Each query must contain:
-
-- `query`;
-- `research_goal`;
-- `source_route`;
-- `claim_class`;
-- `expected_best_source`.
-
-Example:
-
-```json
-{
-  "query": "project X latest release changelog 2026",
-  "research_goal": "establish the currently released stable version",
-  "source_route": "web+github",
-  "claim_class": "release",
-  "expected_best_source": "official changelog or canonical release"
-}
-```
-
-Round 1 is broad. Later rounds only fill identified gaps or resolve contradictions. Do not mechanically generate more queries for already-covered subtopics.
-
-### Claim-aware authority policy
-
-Use source authority relative to the claim:
-
-- release/API behavior → official docs, changelog, canonical repo/release;
-- legal/regulatory status → regulator, court, official registry, primary filing;
-- company statement → official filing/announcement, then independent reporting;
-- scientific claim → original paper/data, then systematic review/high-quality synthesis;
-- security issue → CVE/advisory, maintainer disclosure, patch/commit;
-- live price/availability → first-party live listing or authoritative feed;
-- adoption → telemetry/survey when available; community discussion only as qualitative support;
-- sentiment/opinion → representative discussion, survey, review corpus, or social sources;
-- historical claim → primary archive or high-quality historical/reference source.
-
-If two sources conflict, do not choose based on a global source-type score. Ask which source is most authoritative for the specific claim and whether it is current.
-
-## Phase 3 — Investigators
-
-Dispatch investigators in parallel when supported. Maximum three concurrent investigators per batch unless the host framework has a stricter safe limit.
-
-Each investigator receives only its subtopic, research goals, source route, time-box, and remaining budget.
-
-Each usable finding must contain:
-
-```text
-Finding title
-URL
-Canonical URL if known
-Date
-Source type
-Claim class
-Authority rationale
-Research goal addressed
-Evidence: only key quotes/numbers/facts, <= 200 words
-Summary: 1–2 sentences
-Confidence: high | medium | low
-Follow-up questions: only unresolved questions
-```
-
-Rules:
-
-- prioritize the expected best-source class first;
-- do not return navigation text, cookie banners, boilerplate, or duplicated evidence;
-- do not infer a date when none is available; mark it unknown;
-- social engagement is context, not factual authority;
-- never call a blocked or rate-limited source repeatedly in the same round;
-- count every search/API/fetch call against the global budget;
-- if the remaining budget cannot support all planned queries, prioritize critical claims and primary sources.
-
-## Phase 4 — Evidence registry and gap analysis
-
-Before synthesis, normalize usable findings into `source_registry.json`.
-
-### Registry schema
-
-```json
-{
-  "sources": [
-    {
-      "id": "S1",
-      "title": "...",
-      "url": "https://...",
-      "canonical_url": "https://...",
-      "date": "YYYY-MM-DD or unknown",
-      "source_type": "official_docs|repo|paper|news|analysis|blog|social_post|other",
-      "claim_classes": ["release"],
-      "authority_rationale": "...",
-      "http_status": "unchecked",
-      "finding_files": ["raw_findings/foo.md"]
-    }
-  ]
-}
-```
-
-Deduplicate by canonical URL where possible. Assign stable IDs `S1...Sn`. Once final synthesis starts, freeze the registry: no new IDs or URLs may be introduced by the Synthesist.
-
-### Gap analysis
-
-Track:
-
-- uncovered critical claims;
-- key claims supported only by secondary sources;
-- contradictions;
-- stale evidence outside the requested time-box;
-- source access failures;
-- subtopics with only one independent source;
-- social-only factual claims that need primary confirmation;
-- remaining budget.
-
-A subtopic with two consecutive genuinely empty searches can be marked `LACK_OF_DATA`; stop reformulating indefinitely.
-
-## Phase 5 — Critic
-
-Run the Critic:
-
-- always in `exhaustive` and `maximum`;
-- in `moderate` only when there is a contradiction, a high-impact claim with weak sourcing, suspicious source metadata, or social evidence being used factually;
-- never in `surface`.
-
-The Critic reviews findings, not final prose.
-
-### HTTP accessibility classification
-
-Use a redirect-following request, for example:
+Create one run directory:
 
 ```bash
-curl -L -sS -o /dev/null \
-  -A 'Mozilla/5.0 hybrid-deep-research' \
-  --max-time 10 \
-  -w '%{http_code} %{url_effective}' \
-  "$URL"
+RUN=".hybrid-research/{slug}"
+mkdir -p "$RUN/raw_findings"
+python3 scripts/research_state.py init "$RUN/research_state.json" --mode {mode}
+python3 scripts/source_registry.py init "$RUN/source_registry.json"
+python3 scripts/claim_ledger.py init "$RUN/claims.jsonl"
 ```
 
-Classify:
-
-- `200–399`: `ok` and record final URL after redirects;
-- `404` or `410`: `dead`;
-- `401` or `403`: `restricted`;
-- `429`: `rate_limited`;
-- `500–599`: `transient_error`;
-- timeout/DNS/TLS/connectivity failure: `network_error`.
-
-Do **not** remove a finding merely because its current URL is `restricted`, `rate_limited`, or transiently unavailable if the evidence was legitimately gathered earlier. Mark the limitation. Dead URLs may be retained only when the finding is historically necessary and independently corroborated; otherwise reject them.
-
-Critic semantic checks:
-
-- does the evidence actually support the summary?
-- is the authority rationale appropriate for the claim class?
-- is a confidence label inflated?
-- is the evidence inside the time-box?
-- is a secondary source being preferred over an available primary source?
-- are two findings actually independent or merely copying the same upstream report?
-
-## Phase 6 — Director review and stopping
-
-Decision: `CONTINUE` or `SYNTHESIZE`.
-
-Synthesize immediately if any applies:
-
-1. the selected mode's max rounds have been completed;
-2. any hard budget is exhausted;
-3. two consecutive rounds produced no material new evidence;
-4. all critical claims meet success criteria and at least the mode's minimum exploration is complete;
-5. blocked sources prevent further useful progress and alternatives are exhausted.
-
-Continue only for a named unresolved gap or contradiction with sufficient remaining budget.
-
-Do not continue merely because a preset number of rounds remains.
-
-## Phase 7 — Synthesis
-
-The Synthesist receives:
-
-- the research brief;
-- vetted findings;
-- the **frozen source registry**;
-- known gaps/contradictions.
-
-Rules:
-
-1. Cite with registry IDs only: `[S1]`, `[S2]`, ...
-2. Do not create or modify URLs.
-3. Do not create a source ID that is absent from the registry.
-4. Every factual narrative paragraph must contain at least one citation, except paragraphs explicitly prefixed `Method:` or `Note:`.
-5. Raw URLs belong only in the Sources section.
-6. Important claims should cite the best claim-specific authority available.
-7. If evidence disagrees, present the disagreement and explain which source is more authoritative for that claim and why.
-8. Do not force a minimum report length. A concise report with strong evidence is preferable to padded prose.
-9. Never hide missing evidence. Put it in `Contradictions & Uncertainties` or the equivalent category section.
-10. The Sources section is rendered from the registry, not generated from memory.
-
-Recommended source entry:
-
-```text
-[S1] Title — https://example.com (2026-08-10, official_docs; access: ok)
-```
-
-After rendering the final Sources section, calculate `sources_count` from the number of published source entries. Never reuse an intermediate counter.
-
-## Phase 8 — Verification
-
-Verification has three separate layers.
-
-### 8A. Semantic verification
-
-The Verifier checks:
-
-- whether each key claim is supported by the cited finding(s);
-- numbers, dates, names, and quotations;
-- whether the cited source is appropriate for the claim class;
-- unresolved contradictions;
-- completeness against the user's actual request.
-
-The Verifier must not be described as independent if it uses the same underlying model as the investigators or Synthesist.
-
-### 8B. HTTP classification
-
-Refresh registry accessibility status using the HTTP semantics in Phase 5. Restricted/rate-limited/transient URLs are disclosed, not mislabeled as dead.
-
-### 8C. Deterministic report validation
-
-Run:
-
-```bash
-python3 scripts/verify_report.py \
-  ".hybrid-research/$slug/$slug.md" \
-  --registry ".hybrid-research/$slug/source_registry.json"
-```
-
-The validator must pass before a report is marked `confirmed`.
-
-If Python 3 or the validator is unavailable, set:
-
-```yaml
-status: unverified_gaps
-verification: passed|failed|unavailable
-deterministic_validation: unavailable
-```
-
-Never claim `confirmed` without deterministic validation.
-
-Semantic verification retries are capped by the selected mode. Each retry must address explicit verifier feedback. Do not rewrite the entire report blindly.
-
-## State management
-
-For multi-round runs persist `.hybrid-research/{slug}/state.json` after each phase:
+Create `report_manifest.json` with at least:
 
 ```json
 {
-  "slug": "...",
-  "phase": "brief|decompose|search|registry|critic|director_review|synthesize|verify",
-  "round": 1,
-  "mode": "moderate",
-  "max_rounds": 2,
-  "budget": {
-    "query_limit": 16,
-    "fetch_limit": 16,
-    "investigator_limit": 8,
-    "verification_retry_limit": 1,
-    "query_calls": 0,
-    "fetch_calls": 0,
-    "investigator_calls": 0,
-    "verification_retries": 0
-  },
-  "completed_subtopics": [],
-  "findings_files": [],
-  "source_registry": "source_registry.json",
-  "agent_failures": [],
-  "director_decisions": [],
+  "version": 1,
+  "status": "pending",
+  "topic": "...",
+  "rounds": 0,
   "generated_at": "ISO-8601"
 }
 ```
 
-Recovery:
+`moderate` is the default mode. Use `surface` for explicit quick scans, `exhaustive` for explicit deep/thorough research, and `maximum` only when the user explicitly asks for maximum coverage/four rounds.
 
-1. read state;
-2. load existing findings and registry;
-3. resume from the first incomplete phase;
-4. never reset budget counters;
-5. never renumber frozen source IDs after synthesis has started.
+The authoritative budgets live in `research_state.py`; do not maintain duplicate counters in prompt context.
+
+## Phase 1 — Brief Planner
+
+Produce an internal brief containing:
+
+```text
+Topic
+Current date/date context
+Category: product | comparison | howto | factcheck | general
+Scope: 3–5 concrete dimensions
+Time-box
+Mode
+Expected claim classes
+Source routes
+Success criteria
+Constraints
+Assumptions
+```
+
+### Source routing
+
+Use ordinary web sources by default.
+
+Add GitHub only for code, releases, repositories, API behavior, maintainer activity, issues, or developer adoption evidence.
+
+Add Reddit/HN/X/YouTube only when sentiment, user experience, community problems, breaking reaction, or demonstrations materially answer a defined research goal.
+
+Do not add social sources merely for “diversity”.
+
+## Phase 2 — Director
+
+Create non-overlapping subtopics within the selected mode's limit. Every planned query includes:
+
+```json
+{
+  "query": "...",
+  "research_goal": "...",
+  "source_route": "web|github|social|...",
+  "claim_class": "release|legal|scientific|price|sentiment|...",
+  "expected_best_source": "..."
+}
+```
+
+Before dispatching **each investigator**, consume budget:
+
+```bash
+python3 scripts/research_state.py consume "$RUN/research_state.json" investigator
+```
+
+A non-zero result means that work must not be dispatched.
+
+## Phase 3 — Investigators
+
+All investigators receive the absolute/shared paths for `research_state.json`, `source_registry.json`, `claims.jsonl`, and their own raw finding file.
+
+### Budget discipline
+
+Before each search/API query:
+
+```bash
+python3 scripts/research_state.py consume "$RUN/research_state.json" query
+```
+
+Before each page extraction, document fetch, transcript fetch, or GitHub/API detail fetch:
+
+```bash
+python3 scripts/research_state.py consume "$RUN/research_state.json" fetch
+```
+
+Consume before the operation. A failed external call still consumes budget.
+
+### Finding schema
+
+Each usable finding records:
+
+```text
+Title
+URL
+Canonical URL if known
+Date or unknown
+Source type
+Claim class
+Authority rationale for this claim
+Research goal addressed
+Evidence <= 200 words: exact relevant facts/quotes/numbers
+Summary 1–2 sentences
+Confidence
+Follow-up questions only if unresolved
+```
+
+Write the finding to `raw_findings/` before registering it.
+
+### Register source evidence
+
+Register every source used for a claim:
+
+```bash
+python3 scripts/source_registry.py add "$RUN/source_registry.json" \
+  --title "..." \
+  --url "..." \
+  --source-type "..." \
+  --date "YYYY-MM-DD|unknown" \
+  --claim-class "..." \
+  --authority-rationale "..." \
+  --content-file "..." \
+  --finding-file "..."
+```
+
+The command assigns a stable `S#` and deduplicates canonical URLs. Parallel investigators may call it concurrently.
+
+### Register claims
+
+Convert evidence into explicit claims before synthesis:
+
+```bash
+python3 scripts/claim_ledger.py add "$RUN/claims.jsonl" \
+  --claim "..." \
+  --claim-class "..." \
+  --importance low|medium|high|critical \
+  --confidence low|medium|high \
+  --verification supported|partially_supported|unverified|contradicted \
+  --evidence-json '{"source_id":"S1","support":"direct","excerpt":"...","locator":"..."}'
+```
+
+A factual claim with no evidence source stays `unverified`; do not write it as established fact later.
+
+## Phase 4 — Critic
+
+Run Critic always in `exhaustive`/`maximum`; in `moderate` run it for contradictions, high-impact weak claims, suspicious provenance, or factual claims relying on social evidence.
+
+The Critic evaluates:
+
+- does evidence support the claim text;
+- is the source authoritative for that claim class;
+- are sources independent or copying the same upstream source;
+- is confidence inflated;
+- is evidence stale relative to the requested time-box;
+- is a primary source available but ignored;
+- is contradictory evidence represented.
+
+The Critic may update a claim **before freeze**:
+
+```bash
+python3 scripts/claim_ledger.py update "$RUN/claims.jsonl" C7 \
+  --verification partially_supported \
+  --confidence medium
+```
+
+Do not edit registry or claim files directly.
+
+## Phase 5 — Gap scoring and Director stop decision
+
+Write unresolved gaps to `gaps.json`. Each gap must include:
+
+```json
+{
+  "id": "G1",
+  "claim_id": "C7",
+  "importance": "high",
+  "uncertainty": 0.8,
+  "resolvability": 0.7,
+  "next_query": "specific query that could resolve it"
+}
+```
+
+Ask the runtime whether another round has sufficient expected value:
+
+```bash
+python3 scripts/research_state.py decide "$RUN/research_state.json" \
+  --gaps "$RUN/gaps.json" \
+  --threshold 0.25
+```
+
+`CONTINUE` returns the highest-value gap. Research only concrete unresolved gaps in later rounds.
+
+`SYNTHESIZE` is mandatory when the runtime says so. Do not continue merely because a mode has unused theoretical rounds.
+
+## Claim-aware source authority
+
+Never use a universal source score.
+
+Prefer source types by claim:
+
+- releases/API behavior → official docs/changelog/canonical repo;
+- legal/regulatory → legislation, regulator, court, official registry/filing;
+- company financial/status claims → primary filing/registry before press commentary;
+- science → original paper/data, then high-quality synthesis;
+- security → CVE/advisory, maintainer disclosure, patch/commit;
+- current price/availability → first-party live listing/authoritative feed;
+- adoption → telemetry/surveys where available;
+- sentiment → representative community/social evidence.
+
+When sources conflict, explain the conflict and choose based on authority for the **specific claim**, recency, and directness.
+
+## Phase 6 — Freeze provenance
+
+Before final synthesis:
+
+```bash
+python3 scripts/source_registry.py freeze "$RUN/source_registry.json"
+python3 scripts/claim_ledger.py freeze "$RUN/claims.jsonl"
+```
+
+After this point, registry and claim mutations must fail. Do not bypass the runtime or edit files manually.
+
+## Phase 7 — Synthesis
+
+The Synthesist receives only:
+
+- the brief;
+- vetted raw findings;
+- frozen source registry;
+- frozen claim ledger;
+- known gaps/contradictions.
+
+### Non-negotiable report rules
+
+1. No new URLs or source IDs.
+2. Every factual block cites `[S#]`.
+3. Every factual block carries one or more hidden claim markers: `<!-- claims:C# -->`.
+4. Source citations in a block must actually support its referenced claims in `claims.jsonl`.
+5. These rules apply to prose, list items, numbered steps, blockquotes, and table data rows.
+6. Raw URLs appear only in the source section.
+7. Tables require citations/claim markers in their data rows; header/delimiter rows are structural.
+8. `Method:`/`Método:` and `Note:`/`Nota:` blocks can be uncited when they describe process rather than external facts.
+9. Do not pad a short report to hit a word count.
+10. Preserve gaps and contradictions explicitly.
+
+Source heading may be `Sources`, `References`, `Fuentes`, or `Referencias`.
+
+Do not write final status. Draft frontmatter stays `status: pending` until the finalizer runs.
+
+## Phase 8 — Semantic verification
+
+Check the final draft against claims and findings:
+
+- claim wording vs actual evidence;
+- exact numbers/dates/names/quotes;
+- claim-specific source authority;
+- contradictions;
+- completeness against the user request;
+- unsupported inference.
+
+If the host framework supports selecting a verifier model/provider separately, prefer a materially different verifier for this phase and record it in the manifest. If the host forces the same model for all roles, record that semantic review is correlated; do not call it independent verification.
+
+Retries are limited by `research_state.py`. Consume before a semantic retry:
+
+```bash
+python3 scripts/research_state.py consume "$RUN/research_state.json" verification_retry
+```
+
+## Phase 9 — HTTP accessibility
+
+Run after the registry is frozen:
+
+```bash
+python3 scripts/check_sources.py "$RUN/source_registry.json" \
+  --output "$RUN/source_access.json"
+```
+
+Classification:
+
+- 200–399 `ok`
+- 401/403 `restricted`
+- 404/410 `dead`
+- 429 `rate_limited`
+- 5xx `transient_error`
+- timeout/DNS/TLS/connectivity `network_error`
+
+Access results are separate from the frozen registry.
+
+## Phase 10 — Deterministic finalization
+
+Run exactly once after semantic verification:
+
+```bash
+python3 scripts/finalize_report.py "$RUN/report.md" \
+  --manifest "$RUN/report_manifest.json" \
+  --registry "$RUN/source_registry.json" \
+  --claims "$RUN/claims.jsonl" \
+  --access "$RUN/source_access.json" \
+  --semantic-verification passed
+```
+
+The finalizer:
+
+- recalculates frozen registry and claim digests;
+- rejects post-freeze tampering;
+- derives `sources_count` from the actual source section;
+- validates every factual Markdown block;
+- checks source IDs/URLs;
+- checks claim IDs and claim/source evidence links;
+- calculates coverage/confidence/source-access status;
+- overwrites any status claimed by the draft;
+- writes `status: validated` only when all required conditions pass.
+
+If finalization fails, publish with `unverified_gaps` and the specific gap/validator reason. Never manually change it to `validated`.
 
 ## Failure handling
 
-- investigator failure: retry once only if budget allows; otherwise mark the gap;
-- search/API 429: mark rate-limited and use an alternative source route if justified;
-- source 401/403: mark restricted and do not pretend it is dead;
-- Synthesist failure: publish structured vetted findings as `unverified_gaps` rather than inventing prose;
-- deterministic validator failure: fix the specific structural errors and rerun; if still failing within retry budget, publish `unverified_gaps`;
-- insufficient evidence: reduce confidence and scope; do not pad the report.
+- budget exhausted → synthesize current evidence with gaps;
+- investigator failure → retry only if budget permits, otherwise record failure;
+- 401/403 → restricted, not dead;
+- 429 → do not repeatedly hit the same route;
+- synthesis failure → return vetted findings rather than fabricated narrative;
+- semantic verification unavailable → `unverified_gaps`;
+- Python/finalizer unavailable → `unverified_gaps`;
+- post-freeze digest mismatch → abort finalization and report provenance integrity failure.
 
-## Final report metadata
+## Output
 
-```yaml
----
-status: confirmed | unverified_gaps
-topic: ...
-rounds: 2
-sources_count: 12
-verification: passed | failed | unavailable
-deterministic_validation: passed | failed | unavailable
-generated_at: ISO-8601
----
-```
-
-`confirmed` requires:
-
-- semantic verification `passed`;
-- deterministic validation `passed`;
-- no unacknowledged critical gap.
-
-## Pitfalls to avoid
-
-- treating repeated same-model calls as independent truth checks;
-- accepting a URL because it merely returns HTTP 200;
-- rejecting a valid source solely because curl receives 403;
-- using social engagement as factual authority;
-- preferring a generic news article over a primary source for a release/API/legal claim;
-- continuing rounds after the budget is exhausted;
-- querying every social platform for every topic;
-- allowing the Synthesist to generate URLs from memory;
-- copying a stale `sources_count` into frontmatter;
-- expanding a correct short report just to reach a target word count.
+Return the final report content to the user. Internal provenance files remain in the run directory for audit/recovery/evaluation.
