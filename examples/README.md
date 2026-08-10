@@ -1,5 +1,5 @@
 # Examples
 
-`real-report.md` and `sample-report.md` are retained from the upstream v4 repository as historical examples. They predate the v5 evidence registry and deterministic validator, so they are **not v5 validation fixtures and should not be treated as proof of `status: confirmed` under v5 rules**.
+`real-report.md` and `sample-report.md` are retained from the upstream v4 repository as historical examples. They predate the v6 runtime, claim ledger, hidden claim markers, concurrency-safe budgets, frozen digests, and deterministic finalizer, so they are **not v6 validation fixtures**.
 
-A v5 report should use `[S1]`-style registry citations, include `deterministic_validation` in frontmatter, and pass `scripts/verify_report.py` against its frozen `source_registry.json`.
+Executable v6 examples live under `fixtures/valid-en/` and `fixtures/valid-es/`. Those fixtures contain the machine-readable artifacts required by the current pipeline and are exercised by the integration test suite.

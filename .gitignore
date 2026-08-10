@@ -1,9 +1,15 @@
 # Research output
 .hybrid-research/
 
-# Python validator artifacts
+# Evaluation runs (results, not benchmark definitions)
+eval-runs/
+
+# Python artifacts
 __pycache__/
 *.py[cod]
+
+# Local worktrees
+.worktrees/
 
 # Internal analysis files (not for publication)
 references/improvement-roadmap.md
