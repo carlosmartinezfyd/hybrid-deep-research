@@ -1,573 +1,455 @@
 ---
 name: hybrid-deep-research
 description: >-
-  Use when user needs comprehensive multi-source research, deep analysis, or structured report synthesis from web + social sources.
-  Multi-round hybrid research pipeline. Combines iterative deepening,
-  parallel subagents, director/investigator pattern, social signal collection
-  (Reddit, X, HN, YouTube, GitHub), and verification with retry.
-  Use when user asks for "deep research", "research report", "investigate X",
-  "what's happening with Y", "comprehensive analysis of Z", or any question
-  requiring 5+ sources synthesized into a structured report with citations.
-version: 4.2.0
-author: Ddibirov
+  Use for comprehensive multi-source research, deep analysis, fact checking,
+  comparisons, or structured research reports that need evidence from 5+ sources.
+  Evidence-first, budget-aware multi-round pipeline with claim-aware authority,
+  a frozen source registry, semantic review, and deterministic citation validation.
+version: 5.0.0
+author: Ddibirov / reliability fork
 license: MIT
 metadata:
   hermes:
-    tags: [research, deep-research, multi-agent, parallel, social, hybrid]
-    related_skills: [deep-research, omh-deep-research, last30days, prompt-master]
+    tags: [research, deep-research, multi-agent, evidence, citations, verification]
 ---
 
-# Hybrid Deep Research
+# Hybrid Deep Research v5
 
-Multi-round research pipeline. All roles run on one model (set via `delegation.model` in config, or your agent framework's equivalent). Social + web sources, verification with retry.
+A multi-round research procedure for AI agents. The pipeline separates evidence gathering, semantic judgment, and deterministic report validation.
 
-## When to Use
+## Operating principles
 
-- Research question needs 5+ sources synthesized into structured report
-- Topic spans both traditional web AND social media discussion
-- User wants "what people are actually saying" (social signals)
-- Deep investigation requiring iterative refinement
-- Comparative analysis needing verified facts
+1. **Evidence before prose.** Investigators gather evidence; only the Synthesist writes the report.
+2. **Same-model reviewers are not independent verification.** Critic and Verifier improve quality but do not constitute proof.
+3. **No source invention.** Final synthesis may cite only IDs from the frozen source registry.
+4. **Authority is claim-specific.** Choose the best source for the claim being made rather than using universal numeric weights.
+5. **Budgets are hard limits.** Research stops when the global budget is exhausted and reports remaining gaps.
+6. **Social is opt-in by relevance.** Do not query social platforms unless they can answer a defined research goal.
+7. **403 is restricted, not dead.** HTTP accessibility classifications must preserve this distinction.
+8. **Length follows evidence.** Never add prose merely to satisfy a minimum word count.
+9. **Confirmed means both semantic and deterministic checks passed.** Otherwise use `unverified_gaps`.
 
-**When NOT to Use:**
-- Quick factual lookup (one web_search suffices)
-- Known-answer questions
-- Real-time price/feed data only
+## When to use
 
-## Execution Mode
+Use this skill when one or more apply:
 
-**Silent execution.** The user gives a research request and receives the final report. Nothing in between. This is non-negotiable — the user explicitly corrected this behavior.
+- the user explicitly asks for deep research, investigation, or a research report;
+- the answer requires synthesis across at least five sources;
+- important sources are likely to disagree;
+- the question needs web + GitHub or web + social evidence;
+- a fact check has meaningful consequences and needs primary-source tracing;
+- a comparison needs current evidence rather than model memory.
 
-- Do NOT show intermediate phases, progress updates, logs, or statistics
-- Do NOT ask for brief approval unless the user explicitly wants it — use the question to auto-detect scope and proceed
-- Do NOT output "Phase 1:...", "Phase 2:...", "Using model:...". "Round 1...", "Findings:...", "Gap Check:...", "Director Decision:..." or any pipeline internals
-- Do NOT show todo lists, gap analysis, director decisions, or verification results to the user
-- DO save the report to `.hybrid-research/{slug}/{slug}.md`
-- DO send the report content to the user as the final message
-- If the research fails (search unavailable, all investigators crash), send a brief error message — not pipeline diagnostics
+Do **not** use it for:
 
-The user sees: request → result. That's it.
+- a single factual lookup;
+- live price/feed data that has a dedicated tool;
+- a simple known-answer question;
+- a request where two or three primary sources are sufficient.
 
-## Architecture
+## Execution mode
 
-All roles share the same model. `delegate_task` does not support per-call model override.
+Default to silent execution: request → final report. Do not expose internal Director, Critic, budget, or gap-check transcripts unless the user asks to see the methodology.
 
-```
-USER INPUT
-    ↓
-┌──────────────────────────┐
-│ 1. PROMPT MASTER         │  All roles = delegation.model
-│    Brief generation      │  Intent → category → brief
-│    + category detection  │
-└────────────┬─────────────┘
-             ↓
-┌──────────────────────────┐
-│ 1b. BRIEF APPROVAL       │  Human-in-the-loop:
-│    (optional)            │  confirm/adjust scope + category
-└────────────┬─────────────┘
-             ↓
-┌──────────────────────────┐
-│ 2. DIRECTOR              │  Same model
-│    Decompose + route     │  Brief → subtopics × source matrix
-└────────────┬─────────────┘
-             ↓
-    ╔═══════════════════════════════════════════════╗
-    ║            ROUND LOOP (1-N rounds)             ║
-    ║                                                ║
-    ║  ┌──────────────────────────────────────────┐  ║
-    ║  │ 3. INVESTIGATORS (parallel, same model)  │  ║
-    ║  │ ┌──────────┐ ┌──────────┐ ┌──────────┐  │  ║
-    ║  │ │  Web     │ │  Social  │ │  GitHub  │  │  ║
-    ║  │ │ Research │ │ Research │ │ Research │  │  ║
-    ║  │ └──────────┘ └──────────┘ └──────────┘  │  ║
-    ║  └────────────┬─────────────────────────────┘  ║
-    ║               ↓                                ║
-    ║  ┌──────────────────────────┐                  ║
-    ║  │ 4. GAP CHECK             │                  ║
-    ║  └────────────┬─────────────┘                  ║
-    ║               ↓                                ║
-    ║  ┌──────────────────────────┐                  ║
-    ║  │ 4.5 CRITIC REVIEW        │  (exhaustive     ║
-    ║  │  (findings quality check)│   mode only)     ║
-    ║  └────────────┬─────────────┘                  ║
-    ║               ↓                                ║
-    ║  ┌──────────────────────────┐                  ║
-    ║  │ 5. DIRECTOR REVIEW       │                  ║
-    ║  │  (simplified decision)   │                  ║
-    ║  └──────┬───────────┬───────┘                  ║
-    ║         │           │                          ║
-    ║    CONTINUE    SYNTHESIZE                       ║
-    ║         │           │                          ║
-    ║  ┌──────┘           │                          ║
-    ║  │ 6. SYNTHESIST    │                          ║
-    ║  │  (evolving mode) │                          ║
-    ║  │  Update draft    │                          ║
-    ║  └───────┬──────────┘                          ║
-    ║          ↓                                     ║
-    ║       (loop)                                   ║
-    ╚══════════╧═════════════════════════════════════╝
-              ↓
-  ┌──────────────────────────┐
-  │ 6. SYNTHESIST (polish)   │
-  │  Final structured report │
-  │  (or fallback if failed) │
-  └────────────┬─────────────┘
-               ↓
-  ┌──────────────────────────┐
-  │ 7. VERIFIER              │
-  │  Fact-check + retry      │  PASS → done / FAIL → retry (max 3)
-  │  + fallback passthrough  │
-  └────────────┬─────────────┘
-               ↓
-          FINAL REPORT
+Do not ask for brief approval unless the user explicitly requests a plan first. Make reasonable assumptions, record them in the brief, and proceed.
+
+## Research modes and budgets
+
+Budget counters are global for the entire run.
+
+| Mode | Max rounds | Max subtopics | Query budget | Fetch/API budget | Investigator calls | Verifier retries | Critic |
+|---|---:|---:|---:|---:|---:|---:|---|
+| surface | 1 | 3 | 8 | 8 | 3 | 0 | no |
+| moderate | 2 | 4 | 16 | 16 | 8 | 1 | on-demand |
+| exhaustive | 3 | 5 | 30 | 30 | 15 | 2 | yes |
+| maximum | 4 | 5 | 40 | 40 | 20 | 3 | yes |
+
+Depth selection:
+
+- `surface`: explicit “quick research”, “quick scan”, “overview”.
+- `exhaustive`: explicit “deep dive”, “in-depth”, “thorough”.
+- `maximum`: only explicit “maximum coverage”, “four rounds”, or equivalent.
+- otherwise: `moderate`.
+
+Never exceed a budget to satisfy a stopping criterion. If a budget is exhausted, synthesize with explicit gaps.
+
+Track:
+
+```json
+{
+  "query_calls": 0,
+  "fetch_calls": 0,
+  "investigator_calls": 0,
+  "verification_retries": 0
+}
 ```
 
-## Model
+## Phase 1 — Research brief
 
-**All roles in a run use one model** — the agent's default (`delegation.model` in your agent config). No profile or per-role model selection.
+Transform the user request into:
 
-## Config
-
-No config file required. The pipeline runs entirely on `delegation.model` from the agent config.
-
-## Procedure
-
-### Phase 0: Model Check
-
-Read `delegation.model` from agent config. Use it for all roles. Do NOT display the model to the user — it's internal.
-
-### Phase 1: Prompt Master (brief generation + category detection)
-
-**Date grounding:** Before generating the brief, determine the current date. Add a date preamble to all downstream prompts: "Today's date is {Month DD, YYYY}. When a search query needs a year or refers to 'latest'/'current'/'this year', use {YYYY} — never a year inferred from training data."
-
-Read user input. First, classify the question into one category:
-
-- **product**: "best X", "top X", "which X to buy", product/service recommendations
-- **comparison**: "X vs Y", "comparing X and Y", "difference between X and Y"
-- **howto**: "how to X", "guide for X", "setting up X", "configuring X"
-- **factcheck**: "is it true that X", "does X really work", "verifying claim about X"
-- **general**: anything else (default)
-
-Set OUTPUT FORMAT based on category:
-- **product** → ranked list with pros/cons + quick-compare table + verdict
-- **comparison** → comparison table + per-option sections + best-for verdicts
-- **howto** → quick guide + prerequisites + detailed steps + common mistakes
-- **factcheck** → claim → evidence for/against → verdict → nuance & caveats
-- **general** → executive summary → findings → sources (default report format)
-
-Generate structured research brief:
-
-```
+```text
 RESEARCH BRIEF
-═══════════════
-Topic: {topic}
-Date context: {current date — used to ground all queries in the correct time period}
-Category: {detected category}
-Output format: {derived from category, or user-specified}
-Scope: {specific aspects to investigate}
-Time-box: {last 30 days / last year / all time / specific date range}
-Depth: {surface / moderate / exhaustive}
-Sources: {web, reddit, x, hn, youtube, github — select relevant}
-Success criteria: {what a complete answer looks like}
-Constraints: {language, regions, excluded sources, specific requirements}
+Topic: ...
+Date context: ...
+Category: product | comparison | howto | factcheck | general
+Scope: 3–5 concrete dimensions
+Time-box: ...
+Depth: surface | moderate | exhaustive | maximum
+Source routes: web plus only relevant optional sources
+Claim classes: expected factual claim types
+Success criteria: ...
+Constraints: ...
+Budget: selected hard limits
+Assumptions: ...
 ```
 
-**Depth modes map to pipeline parameters:**
-- **surface**: 1 round, 3 subtopics max, no verification, no critic. ~2 min. For quick overviews.
-- **moderate**: 2 rounds, 3-5 subtopics, verification (1 retry max), no critic. ~10 min. Default for most questions.
-- **exhaustive**: 4 rounds, 5 subtopics, verification (3 retries), critic agent. ~30 min. For complex multi-faceted questions.
+### Category output formats
 
-**Depth selection:** Default is `moderate`. Never auto-detect depth from question complexity. Overrides:
-- "quick research" / "quick scan" / "overview" → **surface**
-- "deep dive" / "in-depth" / "thorough" → **exhaustive**
-- Explicit request ("use surface mode") → that mode
-- Otherwise → stay with the default
+- `product`: ranked options, comparison table, trade-offs, verdict.
+- `comparison`: side-by-side comparison, per-option analysis, best-for verdicts.
+- `howto`: prerequisites, steps, failure modes, troubleshooting.
+- `factcheck`: claim, supporting evidence, opposing evidence, verdict, caveats.
+- `general`: executive summary, findings, contradictions/uncertainties, conclusion, sources.
 
-**If user mentions "what people say" / "reaction" / "opinion"** → emphasize social sources (Reddit, X, HN).
-**If user mentions "official" / "announcement" / "release"** → emphasize web + GitHub.
-**If user mentions "trend" / "happening" / "recent"** → set time-box to 30 days + social sources.
+### Source routing
 
-### Phase 1b: Brief Approval (Human-in-the-Loop — OFF by default)
+`web` is normally included.
 
-**Skip this phase unless the user explicitly says "let me see the plan first".**
-Proceed silently from question to report. If the user does ask, present the brief and let them adjust scope/sources/category, then proceed to Director.
+Add `github` only for code, repositories, releases, APIs, developer activity, implementation status, or software adoption signals.
 
-### Phase 2: Director (decomposition)
+Add `reddit`, `hn`, `x`, or `youtube` only when at least one applies:
 
-Read the brief. Decompose into subtopics × source matrix:
+- the user asks what people think or how users react;
+- community adoption/problems are part of the research question;
+- the topic is breaking and first-hand discussion may surface evidence before conventional reporting;
+- a demonstration/tutorial/review materially helps answer the question.
+
+Do not include social sources merely to increase source diversity.
+
+## Phase 2 — Director decomposition
+
+Create 3–5 non-overlapping subtopics within the selected mode limit. Each query must contain:
+
+- `query`;
+- `research_goal`;
+- `source_route`;
+- `claim_class`;
+- `expected_best_source`.
+
+Example:
 
 ```json
 {
-  "subtopics": [
+  "query": "project X latest release changelog 2026",
+  "research_goal": "establish the currently released stable version",
+  "source_route": "web+github",
+  "claim_class": "release",
+  "expected_best_source": "official changelog or canonical release"
+}
+```
+
+Round 1 is broad. Later rounds only fill identified gaps or resolve contradictions. Do not mechanically generate more queries for already-covered subtopics.
+
+### Claim-aware authority policy
+
+Use source authority relative to the claim:
+
+- release/API behavior → official docs, changelog, canonical repo/release;
+- legal/regulatory status → regulator, court, official registry, primary filing;
+- company statement → official filing/announcement, then independent reporting;
+- scientific claim → original paper/data, then systematic review/high-quality synthesis;
+- security issue → CVE/advisory, maintainer disclosure, patch/commit;
+- live price/availability → first-party live listing or authoritative feed;
+- adoption → telemetry/survey when available; community discussion only as qualitative support;
+- sentiment/opinion → representative discussion, survey, review corpus, or social sources;
+- historical claim → primary archive or high-quality historical/reference source.
+
+If two sources conflict, do not choose based on a global source-type score. Ask which source is most authoritative for the specific claim and whether it is current.
+
+## Phase 3 — Investigators
+
+Dispatch investigators in parallel when supported. Maximum three concurrent investigators per batch unless the host framework has a stricter safe limit.
+
+Each investigator receives only its subtopic, research goals, source route, time-box, and remaining budget.
+
+Each usable finding must contain:
+
+```text
+Finding title
+URL
+Canonical URL if known
+Date
+Source type
+Claim class
+Authority rationale
+Research goal addressed
+Evidence: only key quotes/numbers/facts, <= 200 words
+Summary: 1–2 sentences
+Confidence: high | medium | low
+Follow-up questions: only unresolved questions
+```
+
+Rules:
+
+- prioritize the expected best-source class first;
+- do not return navigation text, cookie banners, boilerplate, or duplicated evidence;
+- do not infer a date when none is available; mark it unknown;
+- social engagement is context, not factual authority;
+- never call a blocked or rate-limited source repeatedly in the same round;
+- count every search/API/fetch call against the global budget;
+- if the remaining budget cannot support all planned queries, prioritize critical claims and primary sources.
+
+## Phase 4 — Evidence registry and gap analysis
+
+Before synthesis, normalize usable findings into `source_registry.json`.
+
+### Registry schema
+
+```json
+{
+  "sources": [
     {
-      "name": "subtopic 1",
-      "queries": {
-        "web": [
-          {"query": "query 1", "research_goal": "why this query, what we expect to find"},
-          {"query": "query 2", "research_goal": "why this query, what we expect to find"}
-        ],
-        "reddit": [
-          {"query": "query 1", "research_goal": "why this query, what we expect to find"},
-          {"query": "query 2", "research_goal": "why this query, what we expect to find"}
-        ],
-        "x": [
-          {"query": "query 1", "research_goal": "why this query, what we expect to find"}
-        ],
-        "hn": [
-          {"query": "query 1", "research_goal": "why this query, what we expect to find"}
-        ],
-        "github": [
-          {"query": "query 1", "research_goal": "why this query, what we expect to find"}
-        ],
-        "youtube": [
-          {"query": "query 1", "research_goal": "why this query, what we expect to find"}
-        ]
-      }
+      "id": "S1",
+      "title": "...",
+      "url": "https://...",
+      "canonical_url": "https://...",
+      "date": "YYYY-MM-DD or unknown",
+      "source_type": "official_docs|repo|paper|news|analysis|blog|social_post|other",
+      "claim_classes": ["release"],
+      "authority_rationale": "...",
+      "http_status": "unchecked",
+      "finding_files": ["raw_findings/foo.md"]
     }
-  ],
-  "source_priority": ["web", "reddit", "github"],
-  "breadth": 4,
-  "depth": 3,
-  "max_rounds": "{based on depth: surface=1, moderate=2, exhaustive=4}",
-  "stopping_criteria": "all key aspects covered with 2+ sources each"
+  ]
 }
 ```
 
-**Rules:**
-- 3-5 subtopics max
-- Each subtopic gets 2-4 source-specific queries
-- Not all sources needed for all subtopics (Director decides relevance)
-- Max 4 rounds total (hard limit — prevents runaway loops)
+Deduplicate by canonical URL where possible. Assign stable IDs `S1...Sn`. Once final synthesis starts, freeze the registry: no new IDs or URLs may be introduced by the Synthesist.
 
-**Adaptive query strategy:**
-- Round 1: 4 broad exploratory queries per subtopic (cast wide net)
-- Round 2+: `ceil(breadth/2)` targeted gap-filling queries per subtopic (breadth halving)
-- Director adjusts query instructions per round, not just content
+### Gap analysis
 
-**Date grounding:** Director includes the current date in query generation prompts so investigators generate queries with the correct year.
+Track:
 
-**Breadth/depth parameters:**
-- `breadth`: queries per subtopic per round (default: 4 for round 1)
-- `depth`: max deep-dive rounds per subtopic (default: based on depth mode — surface=1, moderate=2, exhaustive=4)
-- **Breadth halving:** Each subsequent round, breadth = `ceil(breadth / 2)`. Round 1: 4 queries. Round 2: 2. Round 3: 1. This prevents combinatorial explosion while maintaining diversity.
-- Director can set per-subtopic depth: "subtopic 1 → depth=3 (important), subtopic 2 → depth=1 (surface scan)"
+- uncovered critical claims;
+- key claims supported only by secondary sources;
+- contradictions;
+- stale evidence outside the requested time-box;
+- source access failures;
+- subtopics with only one independent source;
+- social-only factual claims that need primary confirmation;
+- remaining budget.
 
-**Research goal as context carrier:** Each query carries a `research_goal` — why it's being asked and what to do with results. Investigators receive this context. In Round 2+, follow-up queries are built from previous round's `research_goal + follow_up_questions`.
+A subtopic with two consecutive genuinely empty searches can be marked `LACK_OF_DATA`; stop reformulating indefinitely.
 
-### Phase 3: Investigators (parallel execution)
+## Phase 5 — Critic
 
-Dispatch parallel subagents via `delegate_task`. Each investigator gets ONLY their subtopic + source type.
+Run the Critic:
 
-Detailed role prompts in `references/roles.md`.
+- always in `exhaustive` and `maximum`;
+- in `moderate` only when there is a contradiction, a high-impact claim with weak sourcing, suspicious source metadata, or social evidence being used factually;
+- never in `surface`.
 
-**Execution rules:**
-- **Max 3 investigators per batch.** If Director created 5 subtopics, they run in batches: first 3, then 2. Each subtopic = 1 investigator agent.
-- Each investigator returns structured finding records (see references/roles.md for format). Each record has: rational, evidence, summary, URL, date, source type, credibility, confidence level.
-- Investigators receive `research_goal` per query. Findings should reference the goal: 'This finding addresses the goal of {research_goal}'.
-- **Compression before return:** Investigators must compress findings before returning. Each finding record should contain ONLY:
-  - Rational: 1 sentence
-  - Evidence: key quotes/numbers only (max 200 words per finding)
-  - Summary: 1-2 sentences
-  - URL, date, source type, credibility, confidence
-  - Follow-up questions (if applicable)
-  Drop everything else. No raw page content. No navigation text. No boilerplate. If a finding's evidence exceeds 200 words, compress to key data points only. This prevents context overflow in Synthesist.
-- Web queries: use `web_search` tool
-- Social queries: Reddit requires authenticated curl with cookies.txt (Reddit blocks unauthenticated JSON/RSS with 403 Cloudflare). Use `curl --cookie cookies.txt` for Reddit JSON API (cookies.txt exported from Chrome — see your agent framework's cookie export method). Fall back to `web_search` with `site:` operator if cookies unavailable. See `references/roles.md` for details.
-- GitHub queries: use GitHub API via `curl`
-- All investigators must cite URLs and dates
-- **Rate limit handling:** If any HTTP request returns 429 or 5xx, immediately mark that query as `[SOURCE_ERROR: RATE_LIMIT]` or `[SOURCE_ERROR: SERVER_DOWN]` and move on. Do NOT retry. Do NOT treat a failed request as "no data found."
-- **Fallback for blocked APIs:** If GitHub API returns 401/403/429, fall back to `web_search(query="{query} site:github.com")`. If Reddit/search backend returns 429, fall back to `web_search(query="{query} site:reddit.com")`. Mark the source as `[FALLBACK: web_search]` in findings.
-- **Agent failure recovery:** If a subagent crashes, times out, or returns no usable output:
-  1. Retry once with the same goal
-  2. If retry fails → mark subtopic as `[AGENT_FAILED: {subtopic}]` in Gap Check
-  3. Director decides: re-assign to a different investigator in the next round, or exclude with `[LACK_OF_DATA: {subtopic}]`
-  4. Do NOT silently skip — always log the failure
+The Critic reviews findings, not final prose.
 
-### Phase 4: Gap Check
+### HTTP accessibility classification
 
-Read all investigator findings. Identify gaps:
+Use a redirect-following request, for example:
 
-```
-GAPS ANALYSIS
-═════════════
-Covered subtopics: [list]
-Missing subtopics: [list]
-Subtopics with weak coverage (<2 sources): [list]
-Missing source types for covered subtopics: [list]
-Stale data (older than time-box): [list] — REJECT these findings, do not pass to Synthesist
-Contradictions between sources: [list]
-Rate-limited sources: [list] — do NOT re-query in the same round
-Zero-result subtopics: [list] — if 2+ consecutive searches returned nothing, EXCLUDE from further rounds
-Agent failures: [list] — subtopics where investigator crashed
+```bash
+curl -L -sS -o /dev/null \
+  -A 'Mozilla/5.0 hybrid-deep-research' \
+  --max-time 10 \
+  -w '%{http_code} %{url_effective}' \
+  "$URL"
 ```
 
-*Decision is made by Director Review (Phase 5). This phase only collects and structures gap data.*
+Classify:
 
-### Phase 4.5: Critic Review (exhaustive mode only)
+- `200–399`: `ok` and record final URL after redirects;
+- `404` or `410`: `dead`;
+- `401` or `403`: `restricted`;
+- `429`: `rate_limited`;
+- `500–599`: `transient_error`;
+- timeout/DNS/TLS/connectivity failure: `network_error`.
 
-Skip this phase in surface or moderate mode.
+Do **not** remove a finding merely because its current URL is `restricted`, `rate_limited`, or transiently unavailable if the evidence was legitimately gathered earlier. Mark the limitation. Dead URLs may be retained only when the finding is historically necessary and independently corroborated; otherwise reject them.
 
-Critic reviews all investigator findings BEFORE synthesis. This is a deterministic + LLM hybrid check:
+Critic semantic checks:
 
-```
-CRITIC REVIEW
-═════════════
-For each finding:
-- URL present? → If missing: [CRITIC_FAIL: no URL]
-- URL accessible? → curl check (same as Phase 7 URL check). If 404: [CRITIC_FAIL: dead URL]
-- Date in timeframe? → If stale: [CRITIC_FAIL: stale data, reject]
-- Credibility tag justified? → If "official_docs" but URL is a blog: [CRITIC_WARN: mislabeled credibility]
-- Rational contradicts evidence? → If yes: [CRITIC_FAIL: internal contradiction]
-- Confidence tag reasonable? → If "high" but single source opinion: [CRITIC_WARN: inflated confidence]
-```
+- does the evidence actually support the summary?
+- is the authority rationale appropriate for the claim class?
+- is a confidence label inflated?
+- is the evidence inside the time-box?
+- is a secondary source being preferred over an available primary source?
+- are two findings actually independent or merely copying the same upstream report?
 
-**Actions:**
-- CRITIC_FAIL → finding is REMOVED from findings pool. Log removal.
-- CRITIC_WARN → finding stays, but Synthesist is notified to treat with caution
-- All others → finding passes to synthesis
+## Phase 6 — Director review and stopping
 
-**Critic does NOT generate new queries or content.** It only filters and flags.
+Decision: `CONTINUE` or `SYNTHESIZE`.
 
-### Phase 5: Director Review
+Synthesize immediately if any applies:
 
-Director curates all findings + gap analysis:
+1. the selected mode's max rounds have been completed;
+2. any hard budget is exhausted;
+3. two consecutive rounds produced no material new evidence;
+4. all critical claims meet success criteria and at least the mode's minimum exploration is complete;
+5. blocked sources prevent further useful progress and alternatives are exhausted.
 
-```
-DIRECTOR DECISION
-═════════════════
-Round: {N} of {max_rounds}
-Decision: {CONTINUE / SYNTHESIZE}
-Reason: {one sentence}
-Refined queries: [only if CONTINUE]
-```
+Continue only for a named unresolved gap or contradiction with sufficient remaining budget.
 
-**CONTINUE triggers:**
-- Critical gaps remain
-- Conflicting claims need more evidence
-- Social signals suggest important developments not yet in web findings
-- <2 sources for key aspects
+Do not continue merely because a preset number of rounds remains.
 
-**SYNTHESIZE triggers (priority order — first match wins):**
-1. **Max rounds reached** — surface=1, moderate=2, exhaustive=4 rounds completed → SYNTHESIZE unconditionally
-2. **No new data for 2 consecutive rounds** → SYNTHESIZE (further rounds won't help)
-3. **All key aspects covered with 2+ sources** → SYNTHESIZE if ≥2 rounds completed
-4. **Persistent rate limits** blocking critical subtopics → SYNTHESIZE, note in Uncertainties
+## Phase 7 — Synthesis
 
-**CONTINUE triggers (only if no SYNTHESIZE trigger matched):**
-- Critical subtopic has <2 sources
-- Key contradiction unresolved
-- Social signals suggest major development not in web findings
-- Round 1-2 with clear gaps remaining (minimum exploration not done)
+The Synthesist receives:
 
-**Priority rule:** SYNTHESIZE triggers 1-2 override Smart stop. Never loop past max_rounds.
+- the research brief;
+- vetted findings;
+- the **frozen source registry**;
+- known gaps/contradictions.
 
-### Phase 6: Synthesis
+Rules:
 
-Synthesist operates in two modes:
+1. Cite with registry IDs only: `[S1]`, `[S2]`, ...
+2. Do not create or modify URLs.
+3. Do not create a source ID that is absent from the registry.
+4. Every factual narrative paragraph must contain at least one citation, except paragraphs explicitly prefixed `Method:` or `Note:`.
+5. Raw URLs belong only in the Sources section.
+6. Important claims should cite the best claim-specific authority available.
+7. If evidence disagrees, present the disagreement and explain which source is more authoritative for that claim and why.
+8. Do not force a minimum report length. A concise report with strong evidence is preferable to padded prose.
+9. Never hide missing evidence. Put it in `Contradictions & Uncertainties` or the equivalent category section.
+10. The Sources section is rendered from the registry, not generated from memory.
 
-**Per-round synthesis (evolving mode):** After each round's Director Review, if CONTINUE, Synthesist takes `evolving_report` (from state.json) + this round's new findings → updated draft. Uses only the last `synthesis_window` (default 10) findings to control context — earlier findings are already integrated into the draft. Saves updated draft back to state.json.
+Recommended source entry:
 
-**Evolving report format.** The evolving draft must use this stable structure so Synthesist in FINAL mode can polish it without restructuring:
-
-\```
-# {Topic} — Research Report (Round {N}/{max_rounds})
-
-## Current Findings
-{bullet-point synthesis of what's known so far, with inline citations [N]}
-
-## Open Questions
-{questions this round's findings didn't answer}
-
-## Next Round Targets
-{if Director said CONTINUE — what to investigate next}
-\```
-
-Synthesist in EVOLVING mode MUST preserve this structure across rounds. Only add content, don't restructure. The FINAL mode Synthesist will convert this to the final report format in the next section.
-
-**Final synthesis (polish mode):** When Director says SYNTHESIZE, Synthesist takes the `evolving_report` + any remaining findings → produces the final polished report with full structure, citations, category format.
-
-**Short report expansion:** If the final polished report is under 400 words, Synthesist must expand it with a follow-up pass:
-- Send the short report back to Synthesist with: "This report is too brief ({word_count} words). Expand it significantly: add detailed paragraphs for each section (not just bullet points), include specific data and comparisons from the evidence, explain context and significance, use ## headings and ### subheadings. Target at least 800 words."
-- If the expanded version is longer than the original, use it.
-- This check runs only on the FINAL report, not on per-round evolving drafts.
-
-**Adapt the report structure to the Output format from the brief (or detected category):**
-
-| Output format | Structure |
-|--------------|-----------|
-| **product** | Ranked list with pros/cons per option, quick-compare table, verdict |
-| **comparison** | Side-by-side tables, pros/cons lists, best-for verdicts |
-| **howto** | Quick guide summary, prerequisites, numbered steps, common mistakes |
-| **factcheck** | Claim → evidence for/against → verdict → nuance & caveats |
-| **analysis** | Narrative sections with evidence, argument → counter-argument |
-| **report** | Executive summary → findings → sources (default) |
-| **summary** | Brief overview, 5-10 sentences, no deep structure |
-
-**Source authority weighting:** When sources conflict, higher authority wins. Weight matrix:
-- `official_docs`: 1.0 (primary sources, official documentation, press releases)
-- `news`: 0.7 (established news outlets)
-- `analysis`: 0.6 (expert analysis, research papers)
-- `repo`: 0.6 (official repository, code)
-- `blog`: 0.4 (personal blogs, commentary)
-- `social_post`: 0.3 (Reddit, HN, X posts)
-- `other`: 0.3
-
-When the Synthesist encounters conflicting claims:
-1. Compare source weights
-2. Higher weight claim is presented as primary: "According to {source} [N], ..."
-3. Lower weight claim is presented as contradicting: "...however, {lower_source} [M] claims ..."
-4. If weights are equal, present both and note the contradiction in "Contradictions & Uncertainties"
-
-Default template (report format):
-
-```
-# {Topic} — Research Report
-
-## Executive Summary
-{2-3 sentences: key findings + conclusion}
-
-## Key Findings
-{Organized by subtopic, with inline citations}
-
-## Social Pulse
-{What people are actually saying — Reddit, X, HN highlights}
-{Engagement-weighted: most discussed > most upvoted > most recent}
-
-## Technical Details
-{GitHub repos, releases, code trends if applicable}
-
-## Contradictions & Uncertainties
-{Where sources disagree, what's unconfirmed}
-
-## Sources
-[1] Title — URL (date, source type, credibility tag)
-[2] ...
+```text
+[S1] Title — https://example.com (2026-08-10, official_docs; access: ok)
 ```
 
-**Citation rules:**
-- Every claim must have ≥1 citation in format `[N]`
-- All sources (web + social) share one numbered list `[1]`, `[2]`, `[3]`...
-- Source type is noted in the Sources section: `[1] Title — URL (date, Reddit, 2.3k upvotes)`
-- Engagement metrics included when available for social sources
-- Date of source always included
-- **Use `<details><summary>` blocks** for verbose sections (raw data, full quote lists, secondary findings) to keep the report scannable. Main narrative stays flat; supporting evidence goes in collapsible blocks.
+After rendering the final Sources section, calculate `sources_count` from the number of published source entries. Never reuse an intermediate counter.
 
-**Fallback report:** If Synthesist fails (crash, timeout, empty output) and there are findings, compile a fallback report: list all findings with their URLs, dates, and summaries. Mark report with `status: unverified_gaps` in frontmatter. Do NOT return "No information could be gathered" if findings exist.
+## Phase 8 — Verification
 
-### Phase 7: Verification
+Verification has three separate layers.
 
-Verifier checks the report against findings:
+### 8A. Semantic verification
 
-**URL accessibility check (deterministic):** Before LLM-based verification, curl every URL from the Sources section:
-- `curl -s -o /dev/null -w "%{http_code}" {url}` (timeout 10s per URL)
-- 200 → OK
-- 404/403/5xx → mark as `[URL_DEAD: {status_code}]` in the report's Sources section
-- Redirect (301/302) → follow redirect, note final URL
-- Timeout → mark as `[URL_TIMEOUT]`
-- Dead URLs do NOT auto-fail verification, but the report must note them
+The Verifier checks:
 
-```
-VERIFICATION
-═════════════
-Factual accuracy: {PASS / FAIL}
-  - {specific claims checked}
-Citation validity: {PASS / FAIL}
-  - {URLs accessible, dates match}
-Source diversity: {PASS / FAIL}
-  - {subtopics covered, source types present}
-Recency: {PASS / FAIL}
-  - {data within time-box}
+- whether each key claim is supported by the cited finding(s);
+- numbers, dates, names, and quotations;
+- whether the cited source is appropriate for the claim class;
+- unresolved contradictions;
+- completeness against the user's actual request.
+
+The Verifier must not be described as independent if it uses the same underlying model as the investigators or Synthesist.
+
+### 8B. HTTP classification
+
+Refresh registry accessibility status using the HTTP semantics in Phase 5. Restricted/rate-limited/transient URLs are disclosed, not mislabeled as dead.
+
+### 8C. Deterministic report validation
+
+Run:
+
+```bash
+python3 scripts/verify_report.py \
+  ".hybrid-research/$slug/$slug.md" \
+  --registry ".hybrid-research/$slug/source_registry.json"
 ```
 
-**PASS → finalize report, save to file.**
-**FAIL → return to Synthesist with specific corrections (max 3 retries).**
+The validator must pass before a report is marked `confirmed`.
 
-**Fallback report handling:** If the report is a fallback (status is `unverified_gaps` in frontmatter or marked FALLBACK_REPORT), skip normal verification — the report is raw findings. Note in the report that synthesis failed and findings are unprocessed.
+If Python 3 or the validator is unavailable, set:
 
-## State Management
+```yaml
+status: unverified_gaps
+verification: passed|failed|unavailable
+deterministic_validation: unavailable
+```
 
-Track research state for crash recovery. Save to `.hybrid-research/{slug}/state.json` in the current working directory after each phase:
+Never claim `confirmed` without deterministic validation.
+
+Semantic verification retries are capped by the selected mode. Each retry must address explicit verifier feedback. Do not rewrite the entire report blindly.
+
+## State management
+
+For multi-round runs persist `.hybrid-research/{slug}/state.json` after each phase:
 
 ```json
 {
-  "slug": "topic-YYYYMMDD-xxxx",
-  "phase": "brief|decompose|search|gap_check|director_review|synthesize|verify",
+  "slug": "...",
+  "phase": "brief|decompose|search|registry|critic|director_review|synthesize|verify",
   "round": 1,
-  "max_rounds": 4,
+  "mode": "moderate",
+  "max_rounds": 2,
+  "budget": {
+    "query_limit": 16,
+    "fetch_limit": 16,
+    "investigator_limit": 8,
+    "verification_retry_limit": 1,
+    "query_calls": 0,
+    "fetch_calls": 0,
+    "investigator_calls": 0,
+    "verification_retries": 0
+  },
   "completed_subtopics": [],
-  "findings_files": ["raw_findings/subtopic-1.md", "raw_findings/subtopic-2.md"],
+  "findings_files": [],
+  "source_registry": "source_registry.json",
   "agent_failures": [],
-  "evolving_report": "",  // draft report updated each round
-  "synthesis_window": 10, // only last N findings passed to evolving mode
-  "synthesis_attempts": 0,
-  "started_at": "ISO-8601",
-  "director_decisions": []
+  "director_decisions": [],
+  "generated_at": "ISO-8601"
 }
 ```
 
-**State is optional** for simple runs (1 round, 3 subtopics — only the report needs saving). **Mandatory** for multi-round scenarios or crash-recovery.
+Recovery:
 
-**Recovery procedure:** If resuming after a crash:
-1. Read `state.json` — check `phase` and `round`
-2. Load all `findings_files` from `raw_findings/`
-3. Resume from the last completed phase
-4. Skip already-completed subtopics
+1. read state;
+2. load existing findings and registry;
+3. resume from the first incomplete phase;
+4. never reset budget counters;
+5. never renumber frozen source IDs after synthesis has started.
 
-## Output
+## Failure handling
 
-Final report saved to `.hybrid-research/{slug}/{slug}.md` with YAML frontmatter:
+- investigator failure: retry once only if budget allows; otherwise mark the gap;
+- search/API 429: mark rate-limited and use an alternative source route if justified;
+- source 401/403: mark restricted and do not pretend it is dead;
+- Synthesist failure: publish structured vetted findings as `unverified_gaps` rather than inventing prose;
+- deterministic validator failure: fix the specific structural errors and rerun; if still failing within retry budget, publish `unverified_gaps`;
+- insufficient evidence: reduce confidence and scope; do not pad the report.
+
+## Final report metadata
 
 ```yaml
 ---
 status: confirmed | unverified_gaps
-topic: {topic}
-slug: {slug}
-rounds: {N}
-sources_count: {N}
-social_signals: {N}
-verification: passed | failed | unverified_gaps
+topic: ...
+rounds: 2
+sources_count: 12
+verification: passed | failed | unavailable
+deterministic_validation: passed | failed | unavailable
 generated_at: ISO-8601
 ---
 ```
 
-Raw findings saved to `.hybrid-research/{slug}/raw_findings/{subtopic}.md`.
+`confirmed` requires:
 
-## Pitfalls
+- semantic verification `passed`;
+- deterministic validation `passed`;
+- no unacknowledged critical gap.
 
-- **Don't skip Prompt Master.** Director gets confused by vague user input. Always brief first.
-- **Max 3 investigators per batch.** If Director created 5 subtopics, run in batches of 3, then 2.
-- **Handle 429 rate limits explicitly.** Return `[SOURCE_ERROR: RATE_LIMIT]` and stop. Never retry in the same round. Use fallback to `web_search` with `site:` operator.
-- **Don't trust social engagement alone.** Viral ≠ accurate. Cross-validate with web sources.
-- **Hard limit: 4 rounds (exhaustive mode).** Surface=1, moderate=2, exhaustive=4. Director respects depth mode. If not enough after max rounds, report what you have with gaps noted.
-- **Verification is mandatory.** 3 retries max. After 3 FAILs → publish with `status: unverified_gaps`.
-- **Prune before Synthesis.** Investigators must return structured records (rational, evidence, summary) — not raw prose. Low-quality findings (boilerplate, cookie banners, copyright notices) must be discarded at extraction time.
-- **All roles share one model** (`delegation.model`). There is no per-role model separation.
-- **Agent failures happen.** Subagents can crash, timeout, or return garbage. Always retry once, then log `[AGENT_FAILED]` and let Director decide.
-- **Web extract limit.** Investigators MUST NOT call web_extract more than 3 times per round. After 3 extractions — work with search snippets only. Excessive web_extract calls cause subagent timeouts (600s limit). In the test run, one investigator timed out after 13 API calls — the retry with 0 web_extract calls completed in 61 seconds.
-- **web_extract is the #1 timeout cause.** Investigators that call web_extract on every search result will timeout at 600s. Limit to 2-3 web_extract calls per investigator. If an investigator times out, retry with a LIGHTWEIGHT variant: "DO NOT use web_extract. Only use web_search and curl. Summarize from search result snippets only." This completes in ~60s vs 600s timeout.
-- **Reddit blocks unauthenticated access.** `web_search("{query} site:reddit.com")` returns irrelevant results for niche topics. Use cookies.txt with curl for Reddit JSON API. If cookies are unavailable, mark Reddit as `[LACK_OF_DATA]` — do not rely on site: search for Reddit.
-- **Synthesis subagents fabricate URLs.** When generating the final report, the Synthesist may produce plausible-but-wrong GitHub URLs (wrong org name, wrong repo name). The Verifier MUST cross-check every URL against the actual findings. Common fabrications: `github.com/Tongyi-Research/DeepResearch` (correct: `Alibaba-NLP/DeepResearch`), `github.com/pewdiepie/odysseus` (correct: `pewdiepie-archdaemon/odysseus`).
-- **Synthesist can fail.** If it does, don't discard findings — compile them into a fallback report with `status: unverified_gaps`. Raw data is better than no data.
-- **Short reports happen.** If the final report is under 400 words, auto-expand with a follow-up prompt — don't accept a thin report.
+## Pitfalls to avoid
 
-## Edge Cases
-
-- **Zero results for a subtopic:** If 2 consecutive searches for a subtopic return 0 results, Director MUST exclude it from the matrix and log the reason in Gap Check as `[LACK_OF_DATA: {subtopic}]`. Do NOT keep reformulating — move on.
-- **Dynamic time-boxing:** If the user's question refers to a specific recent event (launch, release, announcement), auto-detect and narrow the time-box to "last 24 hours" or "last 7 days" instead of defaulting to "last 30 days". Set this in the Prompt Master brief.
-- **Enforce time-box in queries.** When a time-box is active, Investigators MUST filter results by date. Use `after:YYYY-MM-DD` in web queries, `time_range=month` for SearXNG/Reddit, `numericFilters=created_at_i>` for HN Algolia. Stale data older than time-box is REJECTED in Gap Check — do not pass it to Synthesist.
-- **Verification failure after 3 retries:** If Verifier rejects the report 3 times, publish as-is with `status: unverified_gaps` in the YAML frontmatter. Add the verifier's final reason to the "Contradictions & Uncertainties" section. Do NOT loop forever.
-
-## Appendix: Alternative Modes
-
-### Delegated Director Mode
-
-Use this when the user explicitly says the parent orchestrator must **not research personally** and wants subagents to find evidence and report back.
-
-1. Dispatch one child with `role='orchestrator'` as research director.
-2. Give it a self-contained brief: current date, exact local files (if any), authoritative sources, research dimensions, output schema, save path, and prohibited writes.
-3. Require the director to spawn at least three independent investigators with non-overlapping domains, then perform gap-check, synthesis, and citation verification itself.
-4. The parent must not call web, browser, or terminal tools for research while the delegated run is active. It only routes the mission and later verifies the returned artifact and cited URLs before presenting conclusions.
-5. For audits of live configuration or context files, investigators may read exact files but must not edit them. Research and implementation approval are separate stages.
-6. Return recommendations by independent domain or file rather than collapsing them into one mega-pipeline when the user wants to evaluate proposals separately.
-
-Prefer this over several flat child calls when the parent must remain available for dialogue and the research needs iterative rounds. The nested director owns investigator batching, retries, and synthesis; the parent receives one evidence package.
+- treating repeated same-model calls as independent truth checks;
+- accepting a URL because it merely returns HTTP 200;
+- rejecting a valid source solely because curl receives 403;
+- using social engagement as factual authority;
+- preferring a generic news article over a primary source for a release/API/legal claim;
+- continuing rounds after the budget is exhausted;
+- querying every social platform for every topic;
+- allowing the Synthesist to generate URLs from memory;
+- copying a stale `sources_count` into frontmatter;
+- expanding a correct short report just to reach a target word count.

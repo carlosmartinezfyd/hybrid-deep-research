@@ -1,6 +1,10 @@
 # Research output
 .hybrid-research/
 
+# Python validator artifacts
+__pycache__/
+*.py[cod]
+
 # Internal analysis files (not for publication)
 references/improvement-roadmap.md
 references/improvement-roadmap-v2.md
